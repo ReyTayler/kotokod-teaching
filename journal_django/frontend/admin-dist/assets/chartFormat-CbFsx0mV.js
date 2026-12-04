@@ -1,0 +1,2 @@
+import{Qn as e}from"./index-CIP4awwN.js";function t(e){let t=Number(e);return Math.abs(t)>=1e3?`${Math.round(t/1e3)}K`:String(t)}function n(e){let[t,n,r]=e.split(`-`);return`${r}.${n}.${t.slice(2)}`}function r(t){let[n,r]=t.split(`-`);return`${e[Number(r)-1].slice(0,3)} '${n.slice(2)}`}function i(t){let[n,r]=t.split(`-`);return`${e[Number(r)-1]} ${n}`}var a={fill:`var(--text3)`,fontSize:12};export{r as a,i,t as n,n as r,a as t};
+//# sourceMappingURL=chartFormat-CbFsx0mV.js.map

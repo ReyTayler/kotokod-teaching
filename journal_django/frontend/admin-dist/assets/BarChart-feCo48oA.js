@@ -1,0 +1,2 @@
+import{r as e}from"./chunk-QTnfLwEv.js";import{r as t}from"./jsx-runtime-CsltAt94.js";import{q as n,v as r}from"./index-CIP4awwN.js";var i=e(t()),a=[`axis`,`item`],o=(0,i.forwardRef)((e,t)=>i.createElement(r,{chartName:`BarChart`,defaultTooltipEventType:`axis`,validateTooltipEventTypes:a,tooltipPayloadSearcher:n,categoricalChartProps:e,ref:t}));export{o as t};
+//# sourceMappingURL=BarChart-feCo48oA.js.map
