@@ -284,3 +284,7 @@ sudo systemctl start journal-express        # если Express был остан
 - `services/sheets.js` — нужен backfill-скриптам
 
 После сноса убрать из nginx все ссылки на `journal_express`, отключить юнит Express.
+
+
+Telegram API и Xray: [актуальная инструкция](../docs/deployment/telegram-proxy.md).
+Proxy необязателен; production env, systemd drop-in и Docker-сеть сохранять при обновлении.

@@ -1,0 +1,157 @@
+# Telegram через Xray: KOTOKOD
+
+Актуализация 2026-12-08. Исходный код и локальные файлы проверены; состояние VPS
+ниже приведено по заданию владельца, без подключения к production.
+Это инструкция для согласованного обслуживания, а не разрешение на деплой.
+
+## Текущая схема
+
+`Django / Celery / отдельный бот → HTTPS_PROXY → Xray HTTP loopback → VLESS REALITY → api.telegram.org`.
+Xray направляет только `full:api.telegram.org` через outbound `proxy`; остальные
+домены HTTP-входа — через `direct`. Системная маршрутизация VPS не меняется.
+Cloudflare Workers заменены из-за недоступности с VPS; альтернативный
+`TELEGRAM_API_BASE` по-прежнему допустим, Worker не является обязательным.
+
+Backend: `/opt/kotokod/journal-backend/.env`, читается через EnvironmentFile
+юнитами journal-django, journal-celery-worker, journal-celery-beat:
+
+```dotenv
+TELEGRAM_API_BASE=https://api.telegram.org
+HTTPS_PROXY=http://127.0.0.1:10809
+NO_PROXY=localhost,127.0.0.1,::1
+```
+
+Бот — отдельный репозиторий `/home/kotocode/kotocode-bot`, его `.env` задаёт
+TELEGRAM_API_BASE, а `/etc/systemd/system/kotocode-bot.service.d/20-xray-proxy.conf`:
+
+```ini
+[Service]
+Environment="HTTPS_PROXY=http://127.0.0.1:10809"
+Environment="NO_PROXY=localhost,127.0.0.1,::1"
+```
+
+Бот загружает `.env` через python-dotenv без перезаписи уже заданного окружения.
+Основной unit не заменять ради proxy. Существующие drop-in сохранять.
+
+## Xray и восстановление
+
+На действующем сервере установлен Xray 26.11.9. Повторная установка при релизе
+приложения не нужна. На новом VPS: выбрать официальный релиз XTLS/Xray-core для
+архитектуры ОС, скачать архив и опубликованные контрольные суммы, проверить их,
+установить бинарник `/usr/local/bin/xray`, создать каталог
+`/usr/local/etc/xray` и отдельный systemd unit. Не исполнять удалённый installer
+через pipe без просмотра. Учётные данные VLESS/REALITY получить по защищённому
+каналу и сохранить только на сервере. Основа unit: `ExecStart=/usr/local/bin/xray
+run -config /usr/local/etc/xray/config.json`; права и пользователя согласовать с
+поставляемым upstream unit, обеспечить чтение конфига только службой/root.
+
+Фрагменты приватного config.json (не полный рабочий конфиг):
+
+```json
+{
+  "inbounds": [{"tag":"http-local","listen":"127.0.0.1","port":10809,"protocol":"http","settings":{}}],
+  "routing":{"rules":[
+    {"type":"field","inboundTag":["http-local"],"domain":["full:api.telegram.org"],"outboundTag":"proxy"},
+    {"type":"field","inboundTag":["http-local"],"outboundTag":"direct"}
+  ]}
+}
+```
+
+В полном конфиге должны существовать outbounds `proxy` (секретный VLESS REALITY)
+и `direct` (freedom). Не подменять полный конфиг этим фрагментом. HTTP-вход
+доступен только loopback; UFW-порт в Интернет не открывать.
+
+`/etc/systemd/system/xray.service.d/20-kotokod-production.conf`:
+
+```ini
+[Unit]
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+[Service]
+Restart=on-failure
+RestartSec=10s
+RestartPreventExitStatus=
+```
+
+После согласованной установки: `xray run -test -config /usr/local/etc/xray/config.json`,
+`systemctl daemon-reload`, `systemctl enable --now xray`. Проверить
+`systemctl is-active xray`, `ss -lnt` (только 127.0.0.1:10809), затем сетевые проверки ниже.
+
+## Windows и локальный стенд
+
+По умолчанию использовать официальный API и не задавать HTTPS_PROXY. Системный
+VPN не требует изменения кода. Опциональный локальный HTTP-прокси задавать
+собственным адресом/портом в окружении процесса; production-адрес не копировать.
+Пустое значение в `.env.example` не отменяет прокси, уже установленный родительским
+процессом: django-environ не перезаписывает окружение. Для прямого теста убрать
+HTTP_PROXY/HTTPS_PROXY/ALL_PROXY и их lowercase-варианты из тестового процесса.
+Проверять также системные настройки прокси Windows.
+
+Проверенная локальная `.env` не содержит токена Telegram и proxy-настроек;
+изменять секреты не потребовалось. Отдельный локальный бот не имеет `.env`.
+Запуск polling разрешён только с выделенным тестовым ботом: одновременный
+getUpdates с production-токеном вызовет 409. Не запускать beat/dispatch на копии
+боевых данных ради проверки доставки.
+
+## Штатное обновление
+
+Ansible app-role клонирует код с update:false; `.env` меняет только владельца/права,
+его содержимое не генерирует. Services-role копирует основные units, не `.service.d`.
+Xray не управляется этими ролями. Обновлять код без `git clean -xfd`, без удаления
+`.env`, без rsync --delete по каталогу секретов; при rsync исключить `.env` и venv.
+Не удалять `/etc/systemd/system/*.service.d`, не применять systemctl revert.
+После изменения env перезапустить все три процесса CRM, бота — отдельно.
+Полный инфраструктурный playbook затрагивает UFW и требует отдельной проверки.
+Репозиторий бота обновлять отдельно: сохранить `.env`, drop-in и версию зависимостей,
+проверить `pip check` в его venv; не объединять его с CRM.
+
+## Проверки и диагностика
+
+Без токена безопасно проверить CONNECT/TLS и ответ публичного endpoint:
+`curl --proxy http://127.0.0.1:10809 --noproxy '' --connect-timeout 5 --max-time 15 -I https://api.telegram.org`.
+Это проверка сети, не доставки и не валидности токена. Прямой путь:
+`curl --noproxy '*' --connect-timeout 5 --max-time 15 -I https://api.telegram.org`.
+Для getMe читать тестовый токен из окружения внутри Python; не помещать его в
+командную строку curl, shell history, логи или скриншоты.
+
+Фактическую доставку проверять отдельным тестовым ботом и контролируемым чатом:
+создать одно синтетическое уведомление в изолированной БД, проверить queued → sent,
+получение сообщения и отсутствие дубликата. Не разгребать боевую очередь.
+В production после согласования проверить CRM и команды бота на служебном аккаунте.
+По заданию владельца KOTOKOD: 10/10 запросов (~191 мс), но доставка CRM и reboot
+ещё не подтверждены; этот аудит не заменяет эти проверки.
+
+Connection refused: состояние Xray и listen; timeout: DNS/VPN/маршрут/доступность
+сервера; 407: авторизация HTTP-прокси; 401: токен; 409: второй polling/webhook;
+403 blocked: адресат, не VPN; 429: ограничение Telegram. Проверять журнал Xray и
+last_error Outbox без вывода URL с токеном. После длительного сбоя временные ошибки
+могут исчерпать 5 попыток — восстановление сети не повторит failed автоматически.
+
+## Бэкап, смена VPN и откат
+
+До обслуживания сохранить в закрытом каталоге с правами 0700: config.json, unit
+и все drop-in Xray, env CRM/бота, unit бота; файлы 0600, резервная копия зашифрована,
+не в Git. Зафиксировать версию Xray и firewall. При смене VPN менять только outbound
+proxy в копии конфига: проверить синтаксис `xray run -test -config <candidate>`,
+права и наличие тегов, затем в согласованное окно атомарно заменить конфиг,
+перезапустить Xray, проверить Telegram и обычный HTTPS. При провале вернуть
+сохранённый конфиг и перезапустить. Синтаксическая проверка не доказывает VPN-связь.
+Откат env: восстановить файлы и перезапустить затронутые процессы; откат кода —
+предыдущая версия без замены секретов. Не возвращать устаревший Worker автоматически.
+После reboot проверить Xray, все четыре сервиса, API и контролируемую доставку.
+
+## Дальнейшая архитектура и риски
+
+Глобальный HTTPS_PROXY связывает доступность сторонних HTTPS-интеграций с Xray,
+даже когда outbound direct. Один VPN-сервер общий для двух платформ; условия
+подписки и стабильность двух подключений не подтверждены. Restart=on-failure
+не обнаруживает живой процесс с неработающим VPN. Предложения по изоляции,
+мониторингу и безопасному переходу — [проект](telegram-proxy-proposal.md).
+Результаты аудита — [отчёт](telegram-proxy-audit.md).
+
+
+Источники: [официальные релизы Xray](https://github.com/XTLS/Xray-core/releases),
+[командная строка Xray](https://xtls.github.io/en/document/command.html),
+[официальный installer](https://github.com/XTLS/Xray-install),
+[Compose down](https://docs.docker.com/reference/cli/docker/compose/down/).

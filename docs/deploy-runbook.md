@@ -241,3 +241,8 @@ find "$DIR" -name 'journal-*.sql.gz' -mtime +7 -delete   # хранить 7 дн
 - **Сборка фронта только локально**, на VPS — никогда (память). Деплой нового фронта = `npm run admin:build` локально → залить `public/admin-dist/` → `sudo systemctl reload nginx` (ассеты с новыми хэшами подхватятся, старые кэши не конфликтуют).
 - **Память:** Node ~80–150 МБ (лимит 512 МБ в unit), PG ~400–600 МБ кэша, ОС — остальное. На 2 ГБ комфортно.
 - **Производительность:** обоснование значений (`PG_POOL_MAX`, индексы, gzip, кэш) и замеры — в `docs/superpowers/specs/2026-06-04-performance-load-audit.md`.
+# Telegram: текущая инфраструктура
+
+Актуальная схема Django/Celery + Xray и сохранение production-настроек описаны
+в [инструкции](deployment/telegram-proxy.md). Разделы ниже, описывающие Express,
+не являются текущим runbook Telegram.

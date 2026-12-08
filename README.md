@@ -311,3 +311,7 @@ runbook и все конфиги — в **`deploy/`** (`README.md`, `nginx/`, `g
 `docs/`: `auth.md` · `finances.md` · `db-schema.md` · `endpoints.md` ·
 `security-guidelines.md` · `csp-explained.md` · `compliance-152fz-checklist.md` ·
 `design-system.md` · `deploy-runbook.md` · `architecture_v2.md`.
+
+
+Telegram API и Xray: [актуальная инструкция](docs/deployment/telegram-proxy.md).
+Proxy необязателен; production env, systemd drop-in и Docker-сеть сохранять при обновлении.

@@ -223,3 +223,6 @@ journalctl --disk-usage                  # логи
 - `docs/security-guidelines.md` — чеклист безопасности перед добавлением новых фич.
 - `docs/deploy-runbook.md` — **УСТАРЕЛ**, описывает деплой старого Node/Express-бэкенда
   (снесён 2026-06-11). Не использовать, оставлен как историческая справка.
+
+
+Telegram: [Xray, env и сохранение настроек при обновлении](deployment/telegram-proxy.md).
