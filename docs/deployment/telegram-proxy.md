@@ -4,7 +4,56 @@
 ниже приведено по заданию владельца, без подключения к production.
 Это инструкция для согласованного обслуживания, а не разрешение на деплой.
 
-## Текущая схема
+## Рабочая схема Worker и Xray
+
+Клиенты CRM и процесса бота обращаются к relay по внутреннему
+`TELEGRAM_API_BASE`. Relay вызывает `getMe` на Worker напрямую. Если проверка
+не прошла, следующий вызов Bot API идёт через HTTP-прокси Xray к
+`https://api.telegram.org`. Успех проверки кешируется на 15 секунд, отказ —
+на 30 секунд. После восстановления Worker автоматически становится основным.
+
+Worker должен принимать путь `/bot<token>/<method>` только для своего
+`BOT_TOKEN` и пересылать запрос с исходным методом и телом на
+`api.telegram.org`. Храните `BOT_TOKEN` как секрет Cloudflare, отдельно
+для каждой платформы. Запрос с фиктивным токеном должен вернуть 404. При
+ротации обновите токен CRM, бота и Worker, затем пересчитайте SHA-256 токена
+для relay и перезапустите затронутые процессы.
+
+Настройки relay задаются переменными `TELEGRAM_RELAY_WORKER` (HTTPS origin
+своего Worker), `TELEGRAM_RELAY_VPN` (HTTP-адрес Xray),
+`TELEGRAM_RELAY_TOKEN_SHA256` и `TELEGRAM_RELAY_LISTEN` (по умолчанию loopback,
+порт 18089). Прямой клиент Worker игнорирует proxy-переменные процесса.
+VPN использует явно заданный прокси. В `NO_PROXY` клиентов включите локальный
+адрес relay, а в Docker также имя его сервиса.
+
+При транспортной ошибке или 5xx Worker relay помечает маршрут недоступным для
+следующего запроса. Текущий вызов повторно не отправляется внутри relay:
+после таймаута результат отправки может быть неизвестен. Политика повторов
+в CRM действует отдельно. Polling ведёт тот же процесс бота, а relay выбирает
+маршрут для очередного `getUpdates`.
+
+Для проверки вызовите `getMe` через relay и отдельно через действующий Xray.
+Убедитесь, что у бота есть успешные `getUpdates`, а CRM отвечает на /health.
+В журнале relay ищите `route=worker` и `route=vpn`, метод и HTTP-статус.
+Журнал не выводит токен или полный URL. Восстанавливайте резервный VPN
+по разделу «Бэкап, смена VPN и откат» и после замены повторите `getMe`
+через Xray.
+
+`kotokod-telegram-relay.service` слушает `127.0.0.1:18089`.
+Код и окружение сервиса размещены в `/opt/kotokod/telegram-relay`. Исходник
+в репозитории — `deploy/scripts/telegram-relay.py`. Клиенты получают
+`TELEGRAM_API_BASE` из `client.env` через systemd drop-in `95-telegram-relay.conf`.
+
+Чтобы вернуться к прежнему подключению через Xray, уберите именно
+`95-telegram-relay.conf` у journal-django, journal-celery-worker и kotocode-bot,
+выполните `systemctl daemon-reload` и перезапустите эти три сервиса.
+Проверьте `getMe` и /health, затем отключите relay через
+`systemctl disable --now kotokod-telegram-relay`. Сохраните стандартные
+EnvironmentFile и drop-in Xray бота. Для диагностики relay используйте
+`journalctl -u kotokod-telegram-relay`.
+
+
+## Базовая схема прямого подключения через Xray
 
 `Django / Celery / отдельный бот → HTTPS_PROXY → Xray HTTP loopback → VLESS REALITY → api.telegram.org`.
 Xray направляет только `full:api.telegram.org` через outbound `proxy`; остальные
